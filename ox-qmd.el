@@ -474,12 +474,16 @@ holding export options."
          (pandoc-options-line (if pandoc-options
                                  (format "---\nexecute:\n  pandoc:\n    %s\n---\n\n" 
                                          pandoc-options)
-                               "")))
+                               ""))
+         ;; Check if References section exists in the content
+         (has-references-section (string-match-p "^# References$" contents)))
     (concat 
      front-matter
      pandoc-options-line
      toc-string toc-tail
-     contents "\n" 
+     contents 
+     ;; Add empty References section if it doesn't exist
+     (if has-references-section "" "\n\n# References\n\n")
      (or (org-qmd-footnote-section info) ""))))
 
 
