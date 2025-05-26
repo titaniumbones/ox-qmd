@@ -66,6 +66,7 @@
   :translate-alist '((inner-template . org-qmd-inner-template)
                      (plain-text . org-qmd-plain-text)
                      (paragraph . org-qmd-paragraph)
+                     (link . org-qmd-link)
                      (strike-through . org-qmd-strike-through)
                      (example-block . org-qmd-example-block)
                      (src-block . org-qmd-src-block)
@@ -145,15 +146,17 @@ INFO is a plist used as a communication channel."
                              (plist-get info :input-file))))
     (format "---
 title: %s
+author: Matt Price
 format:
-  html:
-    toc: true
-    toc-depth: 3
-  pdf:
-    toc: true
-    toc-depth: 3
   revealjs:
-    toc: true%s
+    toc: true
+    background-image: ./images/backgrounnd.png
+    theme: default
+    slide-number: true
+    chalkboard: true
+    transition: slide
+    footer: \"HISA02: Rise of the Machines\"%s
+bibliography: \"Rise of the Machines.bib\"
 ---
 
 "
