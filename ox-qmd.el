@@ -53,7 +53,8 @@
 
 (org-export-define-derived-backend 'qmd 'md
   :filters-alist '((:filter-parse-tree . org-md-separate-elements))
-  :options-alist '((:with-cite-processors nil))
+  :options-alist '((:with-cite-processors nil)
+                   (:org-qmd-custom "ORG_QMD_CUSTOM" nil nil))
   :menu-entry
   '(?Q "Export to Quarto Markdown"
        ((?q "To temporary buffer"
@@ -143,26 +144,31 @@ INFO is a plist used as a communication channel."
   (let* ((title (org-export-data (plist-get info :title) info))
          (reveal-background (org-element-property 
                              :REVEAL_DEFAULT_SLIDE_BACKGROUND 
-                             (plist-get info :input-file))))
+                             (plist-get info :input-file)))
+         (custom-css (plist-get info :org-qmd-custom)))
     (format "---
-title: %s
+title: \"%s\"
 author: Matt Price
+lightbox: true
 format:
   revealjs:
-    toc: true
+    toc: false
     background-image: ./images/backgrounnd.png
     theme: default
     slide-number: true
     chalkboard: true
     transition: slide
-    footer: \"HISA02: Rise of the Machines\"%s
-bibliography: \"Rise of the Machines.bib\"
+    footer: \"HISA02: Rise of the Machines\"%s%s
+bibliography: \"../Rise of the Machines.bib\"
 ---
 
 "
             (or title "Quarto Document")
             (if reveal-background 
                 (format "\n    background-image: %s" reveal-background)
+              "")
+            (if custom-css
+                (format "\n    css: %s" custom-css)
               ""))))
 
 ;;;; Plain Text
@@ -487,16 +493,21 @@ INFO is a plist holding contextual information.  See
 			 (concat type ":" raw-path))
 			((not (file-name-absolute-p raw-path)) raw-path)
 			(t (expand-file-name raw-path))))
-	    (caption (org-export-data
-		      (org-export-get-caption
-		       (org-element-parent-element link))
-		      info)))
+	    (caption (or 
+		      ;; Try to get caption from the link's parent paragraph
+		      (org-export-data
+		       (org-export-get-caption
+			(org-element-parent-element link))
+		       info)
+		      ;; Try to get caption from link itself
+		      (org-export-data
+		       (org-export-get-caption link)
+		       info)
+		      ;; Use description as fallback
+		      desc)))
 	(format "![%s](%s)"
                 (or caption "")
-                path
-		;; (if (not (org-string-nw-p caption)) path
-		;;   (format "%s \"%s\"" path caption))
-                )))
+                path)))
      ((string= type "coderef")
       (format (org-export-get-coderef-format path desc)
 	      (org-export-resolve-coderef path info)))
