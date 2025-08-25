@@ -71,4 +71,60 @@ This is a custom div.
 
 ## Customization
 
-You can customize the front matter by modifying the `org-qmd-front-matter` function.
+### File-Level Keywords
+
+The exporter supports several Org file keywords that control Quarto document metadata. These keywords work both for full document exports and subtree exports. Keywords are case-insensitive (e.g., both `#+AUTHOR:` and `#+author:` work).
+
+Available keywords:
+- `#+AUTHOR:` - Document author (default: "Matt Price")
+- `#+BIBLIOGRAPHY:` - Path to bibliography file(s), comma-separated for multiple files
+- `#+BACKGROUND_IMAGE:` - Background image for RevealJS presentations (default: "./images/background.png")
+- `#+THEME:` - RevealJS theme (default: "default")
+- `#+SLIDE_NUMBER:` - Show slide numbers in RevealJS (default: t)
+- `#+TRANSITION:` - RevealJS transition type (default: "slide")
+- `#+FOOTER:` - Footer text for RevealJS presentations
+
+Example usage in an Org file:
+
+```org
+#+TITLE: My Presentation
+#+AUTHOR: Jane Doe
+#+BIBLIOGRAPHY: references.bib, additional-refs.bib
+#+THEME: moon
+#+BACKGROUND_IMAGE: ./assets/bg.jpg
+#+SLIDE_NUMBER: t
+#+TRANSITION: fade
+#+FOOTER: Conference 2024
+
+* First Section
+Content here...
+```
+
+For subtree exports, you can also set these as properties on the headline:
+
+```org
+* Presentation Subtree
+:PROPERTIES:
+:EXPORT_FILE_NAME: my-presentation
+:AUTHOR: Jane Doe
+:BIBLIOGRAPHY: references.bib
+:THEME: moon
+:END:
+
+Content here...
+```
+
+### Default Values
+
+You can customize default values for these keywords by modifying the corresponding variables:
+- `org-qmd-default-author`
+- `org-qmd-default-bibliography`
+- `org-qmd-default-background-image`
+- `org-qmd-default-theme`
+- `org-qmd-default-slide-number`
+- `org-qmd-default-transition`
+- `org-qmd-default-footer`
+
+### Advanced Customization
+
+You can further customize the front matter by modifying the `org-qmd-front-matter` function.

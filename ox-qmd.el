@@ -232,7 +232,21 @@ INFO is a plist used as a communication channel."
         (when (string-equal-ignore-case (org-element-property :key keyword) property-name)
           (setq property-value (org-element-property :value keyword))))
       info t)
-    ;; If not found, check if we're in a subtree export and look for the property there
+    ;; If not found, try to read from the full buffer (for subtree exports)
+    (when (and (not property-value)
+               (plist-get info :input-buffer))
+      (save-excursion
+        (with-current-buffer (plist-get info :input-buffer)
+          (save-restriction
+            (widen)
+            (goto-char (point-min))
+            (let ((case-fold-search t)
+                  (regexp (format "^#\\+%s:[ \t]*\\(.+\\)" 
+                                  (regexp-quote property-name))))
+              (when (re-search-forward regexp nil t)
+                (setq property-value (match-string 1))))))))
+    
+    ;; Check headline properties as final fallback
     (when (and (not property-value) (plist-get info :input-file))
       (let ((subtree (org-element-map tree 'headline
                        (lambda (headline)
