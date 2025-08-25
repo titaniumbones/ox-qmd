@@ -29,6 +29,7 @@
 
 (require 'ox-md)
 (require 'ox-publish)
+(require 'cl-lib)
 
 
 ;;; User-Configurable Variables
@@ -225,26 +226,101 @@ PROPERTY-NAME is the org property name to look for.
 DEFAULT-VALUE is the fallback value if property is not found.
 INFO is a plist used as a communication channel."
   (let* ((tree (plist-get info :parse-tree))
-         (property-value nil))
-    ;; First check if the property is set at the file level
-    (org-element-map tree 'keyword
-      (lambda (keyword)
-        (when (string= (org-element-property :key keyword) property-name)
-          (setq property-value (org-element-property :value keyword))))
-      info t)
-    ;; If not found, check if we're in a subtree export and look for the property there
-    (when (and (not property-value) (plist-get info :input-file))
+         (property-value nil)
+         (debug-output (format "DEBUG: Looking for property '%s'\n" property-name)))
+    
+    ;; DEBUG: Check what's in the info plist - show ALL keys
+    (setq debug-output (concat debug-output 
+                               (format "DEBUG: ALL Info plist keys: %s\n" 
+                                       (let ((keys '())
+                                             (plist info))
+                                         (while plist
+                                           (push (car plist) keys)
+                                           (setq plist (cddr plist)))
+                                         (reverse keys)))))
+    
+    ;; First check if the property is available directly in the info plist
+    ;; Try different possible keys that org-export might use
+    (let ((possible-keys (list
+                         (intern (concat ":" (downcase property-name)))
+                         (intern (concat ":cite-" (downcase property-name)))
+                         (intern (concat ":org-" (downcase property-name))))))
+      (dolist (key possible-keys)
+        (unless property-value
+          (setq property-value (plist-get info key))
+          (when property-value
+            (setq debug-output (concat debug-output 
+                                     (format "DEBUG: Found in plist with key %s: %s\n" 
+                                             key property-value))))))
+      (unless property-value
+        (setq debug-output (concat debug-output 
+                                 (format "DEBUG: Not found in plist with any of: %s\n" 
+                                         possible-keys)))))
+    
+    ;; If not found in info plist, check if the property is set as a keyword in the parse tree
+    (when (not property-value)
+      (setq debug-output (concat debug-output "DEBUG: Not in plist, checking keywords in parse tree\n"))
+      (org-element-map tree 'keyword
+        (lambda (keyword)
+          (let ((key (org-element-property :key keyword)))
+            (setq debug-output (concat debug-output 
+                                      (format "DEBUG: Found keyword: %s\n" key)))
+            (when (string-equal-ignore-case key property-name)
+              (setq property-value (org-element-property :value keyword))
+              (setq debug-output (concat debug-output 
+                                        (format "DEBUG: Matched! Value: %s\n" property-value))))))
+        info t))
+    
+    ;; Special handling for BIBLIOGRAPHY keyword
+    ;; org-cite may handle this differently
+    (when (and (not property-value) 
+               (string-equal-ignore-case property-name "BIBLIOGRAPHY"))
+      (setq debug-output (concat debug-output "DEBUG: Special handling for BIBLIOGRAPHY\n"))
+      ;; Try org-cite's way of getting bibliography
+      (when (fboundp 'org-cite-list-bibliography-files)
+        (condition-case err
+            (let ((bib-files (org-cite-list-bibliography-files)))
+              (when bib-files
+                (setq property-value (mapconcat 'identity bib-files ", "))
+                (setq debug-output (concat debug-output 
+                                         (format "DEBUG: Found via org-cite-list-bibliography-files: %s\n" 
+                                                 property-value)))))
+          (error 
+           (setq debug-output (concat debug-output 
+                                    (format "DEBUG: Error calling org-cite-list-bibliography-files: %s\n" err))))))
+      ;; Also check the parse tree for bibliography keyword
+      (unless property-value
+        (org-element-map (plist-get info :parse-tree) 'keyword
+          (lambda (k)
+            (when (string-equal-ignore-case (org-element-property :key k) "BIBLIOGRAPHY")
+              (setq property-value (org-element-property :value k))
+              (setq debug-output (concat debug-output 
+                                       (format "DEBUG: Found BIBLIOGRAPHY in parse-tree: %s\n" 
+                                               property-value)))))
+          info t)))
+    
+    ;; Check subtree properties
+    (when (not property-value)
+      (setq debug-output (concat debug-output "DEBUG: Checking subtree properties\n"))
       (let ((subtree (org-element-map tree 'headline
                        (lambda (headline)
                          (when (org-element-property :EXPORT_FILE_NAME headline)
                            headline))
                        info t)))
         (when subtree
-          (setq property-value (org-element-property 
-                               (intern (concat ":" property-name)) 
-                               subtree)))))
+          (let ((prop-key (intern (concat ":" property-name))))
+            (setq property-value (org-element-property prop-key subtree))
+            (setq debug-output (concat debug-output 
+                                      (format "DEBUG: Subtree property %s: %s\n" 
+                                              prop-key property-value))))))))
+    
+    ;; Print debug output
+    (message "%s" debug-output)
+    (message "DEBUG: Final value for %s: %s (default: %s)" 
+             property-name property-value default-value)
+    
     ;; Return the property value or default
-    (or property-value default-value)))
+    (or property-value default-value))
 
 (defun org-qmd-front-matter (info)
   "Add FRONT MATTER YAML to document for Quarto.
