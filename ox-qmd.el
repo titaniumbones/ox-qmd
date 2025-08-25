@@ -89,7 +89,13 @@
 (org-export-define-derived-backend 'qmd 'md
   :filters-alist '((:filter-parse-tree . org-md-separate-elements))
   :options-alist '((:with-cite-processors nil)
-                   (:org-qmd-custom "ORG_QMD_CUSTOM" nil nil))
+                   (:org-qmd-custom "ORG_QMD_CUSTOM" nil nil)
+                   (:qmd-bibliography "BIBLIOGRAPHY" nil org-qmd-default-bibliography)
+                   (:qmd-background-image "BACKGROUND_IMAGE" nil org-qmd-default-background-image)
+                   (:qmd-theme "THEME" nil org-qmd-default-theme)
+                   (:qmd-slide-number "SLIDE_NUMBER" nil org-qmd-default-slide-number)
+                   (:qmd-transition "TRANSITION" nil org-qmd-default-transition)
+                   (:qmd-footer "FOOTER" nil org-qmd-default-footer))
   :menu-entry
   '(?Q "Export to Quarto Markdown"
        ((?q "To temporary buffer"
@@ -218,60 +224,18 @@ a communication channel."
       (org-md-headline headline contents info))))
 
 ;;; front-matter
-
-(defun org-qmd-get-property-or-default (property-name default-value info)
-  "Get a property value from org-mode properties or return default.
-PROPERTY-NAME is the org property name to look for.
-DEFAULT-VALUE is the fallback value if property is not found.
-INFO is a plist used as a communication channel."
-  (let* ((tree (plist-get info :parse-tree))
-         (property-value nil))
-    ;; First check if the property is set at the file level
-    (org-element-map tree 'keyword
-      (lambda (keyword)
-        (when (string-equal-ignore-case (org-element-property :key keyword) property-name)
-          (setq property-value (org-element-property :value keyword))))
-      info t)
-    ;; If not found, try to read from the full buffer (for subtree exports)
-    (when (and (not property-value)
-               (plist-get info :input-buffer))
-      (save-excursion
-        (with-current-buffer (plist-get info :input-buffer)
-          (save-restriction
-            (widen)
-            (goto-char (point-min))
-            (let ((case-fold-search t)
-                  (regexp (format "^#\\+%s:[ \t]*\\(.+\\)" 
-                                  (regexp-quote property-name))))
-              (when (re-search-forward regexp nil t)
-                (setq property-value (match-string 1))))))))
-    
-    ;; Check headline properties as final fallback
-    (when (and (not property-value) (plist-get info :input-file))
-      (let ((subtree (org-element-map tree 'headline
-                       (lambda (headline)
-                         (when (org-element-property :EXPORT_FILE_NAME headline)
-                           headline))
-                       info t)))
-        (when subtree
-          (setq property-value (org-element-property 
-                               (intern (concat ":" property-name)) 
-                               subtree)))))
-    ;; Return the property value or default
-    (or property-value default-value)))
-
 (defun org-qmd-front-matter (info)
   "Add FRONT MATTER YAML to document for Quarto.
 This includes basic metadata needed for Quarto documents.
 INFO is a plist used as a communication channel."
   (let* ((title (org-export-data (plist-get info :title) info))
-         (author (org-qmd-get-property-or-default "AUTHOR" org-qmd-default-author info))
-         (background-image (org-qmd-get-property-or-default "BACKGROUND_IMAGE" org-qmd-default-background-image info))
-         (theme (org-qmd-get-property-or-default "THEME" org-qmd-default-theme info))
-         (slide-number (org-qmd-get-property-or-default "SLIDE_NUMBER" org-qmd-default-slide-number info))
-         (transition (org-qmd-get-property-or-default "TRANSITION" org-qmd-default-transition info))
-         (footer (org-qmd-get-property-or-default "FOOTER" org-qmd-default-footer info))
-         (bibliography (org-qmd-get-property-or-default "BIBLIOGRAPHY" org-qmd-default-bibliography info))
+         (author (org-export-data (plist-get info :author) info))
+         (background-image (plist-get info :qmd-background-image))
+         (theme (plist-get info :qmd-theme))
+         (slide-number (plist-get info :qmd-slide-number))
+         (transition (plist-get info :qmd-transition))
+         (footer (plist-get info :qmd-footer))
+         (bibliography (plist-get info :qmd-bibliography))
          (reveal-background (org-element-property 
                              :REVEAL_DEFAULT_SLIDE_BACKGROUND 
                              (plist-get info :input-file)))
