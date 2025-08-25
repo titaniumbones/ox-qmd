@@ -229,7 +229,7 @@ INFO is a plist used as a communication channel."
     ;; First check if the property is set at the file level
     (org-element-map tree 'keyword
       (lambda (keyword)
-        (when (string= (org-element-property :key keyword) property-name)
+        (when (string-equal-ignore-case (org-element-property :key keyword) property-name)
           (setq property-value (org-element-property :value keyword))))
       info t)
     ;; If not found, check if we're in a subtree export and look for the property there
