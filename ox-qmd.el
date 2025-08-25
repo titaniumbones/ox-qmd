@@ -40,6 +40,41 @@
   :version "24.4"
   :package-version '(Org . "8.0"))
 
+(defcustom org-qmd-default-author "Matt Price"
+  "Default author name for Quarto Markdown documents."
+  :group 'org-export-qmd
+  :type 'string)
+
+(defcustom org-qmd-default-background-image "./images/background.png"
+  "Default background image path for RevealJS presentations."
+  :group 'org-export-qmd
+  :type 'string)
+
+(defcustom org-qmd-default-theme "default"
+  "Default theme for RevealJS presentations."
+  :group 'org-export-qmd
+  :type 'string)
+
+(defcustom org-qmd-default-slide-number t
+  "Default slide number setting for RevealJS presentations."
+  :group 'org-export-qmd
+  :type 'boolean)
+
+(defcustom org-qmd-default-transition "slide"
+  "Default transition type for RevealJS presentations."
+  :group 'org-export-qmd
+  :type 'string)
+
+(defcustom org-qmd-default-footer ""
+  "Default footer text for RevealJS presentations."
+  :group 'org-export-qmd
+  :type 'string)
+
+(defcustom org-qmd-default-bibliography "../Rise of the Machines.bib"
+  "Default bibliography file path for documents."
+  :group 'org-export-qmd
+  :type 'string)
+
 
 ;; citations filter
 (defun org-pandoc-citation-filter (backend)
@@ -77,6 +112,53 @@
                      (table-row . org-qmd-table-row)
                      (table . org-qmd-table)))
 
+
+;;; Utility Functions
+
+(defun org-qmd-format-attributes (element)
+  "Convert ATTR_HTML and ATTR_QMD attributes to Pandoc-style attributes.
+Returns a string in the format {.class #id key=value} or empty string if no attributes."
+  (let* ((attr-html (org-export-read-attribute :attr_html element))
+         (attr-qmd (org-export-read-attribute :attr_qmd element))
+         (attributes (append attr-html attr-qmd))
+         (class (plist-get attributes :class))
+         (id (plist-get attributes :id))
+         (style (plist-get attributes :style))
+         (result-parts '()))
+    
+    ;; Add class attributes (prefix with .)
+    (when class
+      (dolist (cls (split-string class))
+        (push (concat "." cls) result-parts)))
+    
+    ;; Add id attribute (prefix with #)
+    (when id
+      (push (concat "#" id) result-parts))
+    
+    ;; Parse style attribute for width, height, etc.
+    (when style
+      (let ((style-pairs (split-string style ";")))
+        (dolist (pair style-pairs)
+          (when (string-match "\\s-*\\([^:]+\\):\\s-*\\([^;]+\\)" pair)
+            (let ((key (match-string 1 pair))
+                  (value (match-string 2 pair)))
+              (push (format "%s=%s" key value) result-parts))))))
+    
+    ;; Add other key-value attributes
+    (let ((plist attributes))
+      (while plist
+        (let ((key (car plist))
+              (value (cadr plist)))
+          (when (and value
+                     (not (member key '(:class :id :style))))
+            (let ((key-str (substring (symbol-name key) 1))) ; Remove the :
+              (push (format "%s=%s" key-str value) result-parts))))
+        (setq plist (cddr plist))))
+    
+    ;; Format the result
+    (if result-parts
+        (format "{%s}" (string-join (reverse result-parts) " "))
+      "")))
 
 ;;; Transcode Functions
 
@@ -137,39 +219,77 @@ a communication channel."
 
 ;;; front-matter
 
+(defun org-qmd-get-property-or-default (property-name default-value info)
+  "Get a property value from org-mode properties or return default.
+PROPERTY-NAME is the org property name to look for.
+DEFAULT-VALUE is the fallback value if property is not found.
+INFO is a plist used as a communication channel."
+  (let* ((tree (plist-get info :parse-tree))
+         (property-value nil))
+    ;; First check if the property is set at the file level
+    (org-element-map tree 'keyword
+      (lambda (keyword)
+        (when (string= (org-element-property :key keyword) property-name)
+          (setq property-value (org-element-property :value keyword))))
+      info t)
+    ;; If not found, check if we're in a subtree export and look for the property there
+    (when (and (not property-value) (plist-get info :input-file))
+      (let ((subtree (org-element-map tree 'headline
+                       (lambda (headline)
+                         (when (org-element-property :EXPORT_FILE_NAME headline)
+                           headline))
+                       info t)))
+        (when subtree
+          (setq property-value (org-element-property 
+                               (intern (concat ":" property-name)) 
+                               subtree)))))
+    ;; Return the property value or default
+    (or property-value default-value)))
+
 (defun org-qmd-front-matter (info)
   "Add FRONT MATTER YAML to document for Quarto.
 This includes basic metadata needed for Quarto documents.
 INFO is a plist used as a communication channel."
   (let* ((title (org-export-data (plist-get info :title) info))
+         (author (org-qmd-get-property-or-default "AUTHOR" org-qmd-default-author info))
+         (background-image (org-qmd-get-property-or-default "BACKGROUND_IMAGE" org-qmd-default-background-image info))
+         (theme (org-qmd-get-property-or-default "THEME" org-qmd-default-theme info))
+         (slide-number (org-qmd-get-property-or-default "SLIDE_NUMBER" org-qmd-default-slide-number info))
+         (transition (org-qmd-get-property-or-default "TRANSITION" org-qmd-default-transition info))
+         (footer (org-qmd-get-property-or-default "FOOTER" org-qmd-default-footer info))
+         (bibliography (org-qmd-get-property-or-default "BIBLIOGRAPHY" org-qmd-default-bibliography info))
          (reveal-background (org-element-property 
                              :REVEAL_DEFAULT_SLIDE_BACKGROUND 
                              (plist-get info :input-file)))
          (custom-css (plist-get info :org-qmd-custom)))
     (format "---
 title: \"%s\"
-author: Matt Price
+author: %s
 lightbox: true
 format:
   revealjs:
     toc: false
-    background-image: ./images/backgrounnd.png
-    theme: default
-    slide-number: true
+    background-image: %s
+    theme: %s
+    slide-number: %s
     chalkboard: true
-    transition: slide
-    footer: \"HISA02: Rise of the Machines\"%s%s
-bibliography: \"../Rise of the Machines.bib\"
+    transition: %s
+    footer: \"%s\"%s
+bibliography: \"%s\"
 ---
 
 "
             (or title "Quarto Document")
-            (if reveal-background 
-                (format "\n    background-image: %s" reveal-background)
-              "")
+            author
+            (or reveal-background background-image)
+            theme
+            (if (eq slide-number t) "true" (if slide-number (format "%s" slide-number) "false"))
+            transition
+            footer
             (if custom-css
                 (format "\n    css: %s" custom-css)
-              ""))))
+              "")
+            bibliography)))
 
 ;;;; Plain Text
 
@@ -204,11 +324,15 @@ CONTENTS is the paragraph contents.  INFO is a plist used as a
 communication channel."
   (unless (plist-get info :preserve-breaks)
     (setq contents (concat (mapconcat 'identity (split-string contents) " ") "\n")))
-  (let ((first-object (car (org-element-contents paragraph))))
+  (let ((first-object (car (org-element-contents paragraph)))
+        (attributes (org-qmd-format-attributes paragraph)))
     ;; If paragraph starts with a #, protect it.
-    (if (and (stringp first-object) (string-match "\\`#" first-object))
-        (replace-regexp-in-string "\\`#" "\\#" contents nil t)
-      contents)))
+    (when (and (stringp first-object) (string-match "\\`#" first-object))
+      (setq contents (replace-regexp-in-string "\\`#" "\\#" contents nil t)))
+    ;; Add Pandoc attributes if present
+    (if (string= attributes "")
+        contents
+      (concat contents attributes "\n"))))
 
 ;;;; Src Block
 
@@ -221,6 +345,7 @@ channel."
          (attr (org-export-read-attribute :attr_qmd src-block))
          (label (org-element-property :name src-block))
          (options (or (plist-get attr :options) ""))
+         (attributes (org-qmd-format-attributes src-block))
          (header (if (and lang label)
                      (format "```{%s, label=\"%s\"%s}\n" lang label (if (string= options "") "" (concat ", " options)))
                    (if lang
@@ -228,7 +353,8 @@ channel."
                      "```\n")))
          (footer "```"))
     
-    (concat header code footer)))
+    (concat header code footer
+            (if (string= attributes "") "" (concat "\n" attributes)))))
 
 ;;;; Example Block
 
@@ -341,11 +467,12 @@ communication channel."
 CONTENTS holds the contents of the block.  INFO is a plist
 holding contextual information."
   (let* ((block-type (org-element-property :type special-block))
-         (attributes (org-export-read-attribute :attr_qmd special-block))
-         (title (plist-get attributes :title))
+         (qmd-attributes (org-export-read-attribute :attr_qmd special-block))
+         (title (plist-get qmd-attributes :title))
          (id (org-element-property :ID special-block))
-         (class (plist-get attributes :class))
+         (class (plist-get qmd-attributes :class))
          (attr-str "")
+         (pandoc-attributes (org-qmd-format-attributes special-block))
          (parent (org-export-get-parent special-block))
          (parent-type (org-element-type parent))
          (parent-props (when parent (org-element-property :REVEAL_EXTRA_ATTR parent)))
@@ -364,34 +491,43 @@ holding contextual information."
         (when id (setq attr-str (concat attr-str " #" id)))
         (when class (setq attr-str (concat attr-str " ." class)))
         
-        (cond
-         ;; Handle admonition blocks
-         ((member block-type '("note" "warning" "important" "tip" "caution"))
-          (format "::: {.%s%s}\n%s%s\n:::\n" 
-                  block-type 
-                  attr-str
-                  (if title (format "**%s**\n\n" title) "")
-                  (or contents "")))
-         ;; Handle slideblock blocks
-         ((string= block-type "slideblock")
-          (format "::: {.%s%s}\n%s%s\n:::\n" 
-                  block-type 
-                  attr-str
-                  (if title (format "**%s**\n\n" title) "")
-                  (or contents "")))
-         ;; Handle notes blocks
-         ((string= block-type "notes")
-          (format "::: {.notes%s}\n%s%s\n:::\n" 
-                  attr-str
-                  (if title (format "**%s**\n\n" title) "")
-                  (or contents "")))
-         ;; Handle other div blocks
-         (t
-          (format "::: {%s%s}\n%s%s\n:::\n"
-                  (if (string= block-type "div") "" (concat "." block-type))
-                  attr-str
-                  (if title (format "**%s**\n\n" title) "")
-                  (or contents ""))))))))
+        (let ((div-attrs (if (string= pandoc-attributes "")
+                             (if (string= attr-str "") "" (concat " " attr-str))
+                           (substring pandoc-attributes 1 -1)))) ; Remove { }
+          (cond
+           ;; Handle admonition blocks
+           ((member block-type '("note" "warning" "important" "tip" "caution"))
+            (format "::: {.%s%s}\n%s%s\n:::\n" 
+                    block-type 
+                    (if (string= div-attrs "") "" (concat " " div-attrs))
+                    (if title (format "**%s**\n\n" title) "")
+                    (or contents "")))
+           ;; Handle slideblock blocks
+           ((string= block-type "slideblock")
+            (format "::: {.%s%s}\n%s%s\n:::\n" 
+                    block-type 
+                    (if (string= div-attrs "") "" (concat " " div-attrs))
+                    (if title (format "**%s**\n\n" title) "")
+                    (or contents "")))
+           ;; Handle notes blocks
+           ((string= block-type "notes")
+            (format "::: {.notes%s}\n%s%s\n:::\n" 
+                    (if (string= div-attrs "") "" (concat " " div-attrs))
+                    (if title (format "**%s**\n\n" title) "")
+                    (or contents "")))
+           ;; Handle column blocks (e.g., #+begin_column)
+           ((string= block-type "column")
+            (format "::: {.column%s}\n%s%s\n:::\n" 
+                    (if (string= div-attrs "") "" (concat " " div-attrs))
+                    (if title (format "**%s**\n\n" title) "")
+                    (or contents "")))
+           ;; Handle other div blocks
+           (t
+            (format "::: {%s%s}\n%s%s\n:::\n"
+                    (if (string= block-type "div") "" (concat "." block-type))
+                    (if (string= div-attrs "") "" (concat " " div-attrs))
+                    (if title (format "**%s**\n\n" title) "")
+                    (or contents "")))))))))
 
 ;;;; Table
 
@@ -489,7 +625,7 @@ INFO is a plist holding contextual information.  See
 		       description
 		       (org-export-get-reference destination info))))))))
      ((org-export-inline-image-p link org-html-inline-image-rules)
-      (let ((path (cond ((not (string-equal type "file"))
+      (let* ((path (cond ((not (string-equal type "file"))
 			 (concat type ":" raw-path))
 			((not (file-name-absolute-p raw-path)) raw-path)
 			(t (expand-file-name raw-path))))
@@ -504,10 +640,15 @@ INFO is a plist holding contextual information.  See
 		       (org-export-get-caption link)
 		       info)
 		      ;; Use description as fallback
-		      desc)))
-	(format "![%s](%s)"
-                (or caption "")
-                path)))
+		      desc))
+            (parent (org-element-parent-element link))
+            (attributes (when parent (org-qmd-format-attributes parent))))
+	(concat (format "![%s](%s)"
+                        (or caption "")
+                        path)
+                (if (and attributes (not (string= attributes "")))
+                    attributes
+                  ""))))
      ((string= type "coderef")
       (format (org-export-get-coderef-format path desc)
 	      (org-export-resolve-coderef path info)))
@@ -519,6 +660,44 @@ INFO is a plist holding contextual information.  See
 		  desc))))
      (t (if (not desc) (format "<%s>" path)
 	  (format "[%s](%s)" desc path))))))
+
+;; function to find exportable subtree
+(defun org-qmd--get-valid-subtree ()
+  "Return the Org element for a subtree that has the right property.
+The condition to check validity is that the EXPORT_FILE_NAME
+property is defined for the subtree element.
+As this function is intended to be called inside a valid lecture
+post subtree, doing so also moves the point to the beginning of
+the heading of that subtree.
+Return nil if a valid Hugo post subtree is not found.  The point
+will be moved in this case too."
+  (catch 'break
+    (while :infinite
+      (let* ((entry (org-element-at-point))
+             (fname (org-string-nw-p (org-element-property :EXPORT_FILE_NAME entry)))
+             level)
+        (when fname
+          (throw 'break entry))
+        ;; Keep on jumping to the parent heading if the current
+        ;; entry does not have an EXPORT_FILE_NAME property.
+        (setq level (org-up-heading-safe))
+        ;; If no more parent heading exists, break out of the loop
+        ;; and return nil
+        (unless level
+          (throw 'break nil))))))
+
+;; function to export a qmd lecture
+(defun org-qmd-wim ()
+      "this has nothing to do with org-lms and is completely dependent on my own workflow.
+  Export to qmd and browse"
+      (interactive)
+      (save-window-excursion
+        (widen)
+        (save-excursion
+          (let ((subtree (org-qmd--get-valid-subtree)))
+            ;; set async to true cause why not?
+            (org-open-file (org-qmd-export-to-markdown nil t))))))
+
 ;;;; Footnote section
 
 (defun org-qmd-footnote-section (info)
