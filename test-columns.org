@@ -1,0 +1,35 @@
+#+TITLE: class="columns" should not leak into the heading
+#+OPTIONS: toc:nil num:nil
+
+* Columns slide
+:PROPERTIES:
+:REVEAL_EXTRA_ATTR: class="columns"
+:END:
+
+#+begin_columns
+#+ATTR_HTML: :style width:60%
+#+begin_column
+Left content.
+#+end_column
+
+#+ATTR_HTML: :style width:40%
+#+begin_column
+Right content.
+#+end_column
+#+end_columns
+
+#+begin_notes
+Speaker notes here.
+#+end_notes
+
+* Columns plus another class
+:PROPERTIES:
+:REVEAL_EXTRA_ATTR: class="columns text-heavy"
+:END:
+
+The =text-heavy= class should still land on the heading; =columns= should be
+dropped silently.
+
+* No reveal_extra_attr at all
+
+Sanity check that the default path still works.

@@ -211,7 +211,14 @@ itself as ` {.foo .bar}` so Quarto/Reveal.js styles can target them."
          (reveal-extra-attr (org-element-property :REVEAL_EXTRA_ATTR headline))
          (classes (org-qmd--parse-class-attr reveal-extra-attr))
          (is-twoc (member "twoc" classes))
-         (heading-classes (if is-twoc (remove "twoc" classes) classes))
+         ;; Drop `columns' from heading attrs: it has no semantics on a
+         ;; Quarto Reveal slide-section element, and leaks as literal title
+         ;; text in some themes.  Users wanting a working columns layout
+         ;; should wrap their `#+begin_column' siblings in
+         ;; `#+begin_columns' / `#+end_columns', which the generic
+         ;; special-block handler translates to `::: {.columns}'.
+         (heading-classes (remove "columns"
+                                  (if is-twoc (remove "twoc" classes) classes)))
          (heading-attrs (org-qmd--heading-attr-string heading-classes)))
     (cond
      ;; twoc: render columns layout for any number of slideblocks
