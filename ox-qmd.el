@@ -75,6 +75,15 @@
   :group 'org-export-qmd
   :type 'string)
 
+(defcustom org-qmd-default-format "revealjs"
+  "Default Quarto format key emitted in the YAML frontmatter.
+Override per-file with `#+QMD_FORMAT:'.  Common values:
+- \"revealjs\"                — built-in Quarto Reveal.js format
+- \"utsc-courses-revealjs\"   — UTSC Courses extension format
+- \"html\", \"pdf\", etc.     — non-presentation formats"
+  :group 'org-export-qmd
+  :type 'string)
+
 
 ;; citations filter
 (defun org-pandoc-citation-filter (backend)
@@ -95,7 +104,8 @@
                    (:qmd-theme "THEME" nil org-qmd-default-theme)
                    (:qmd-slide-number "SLIDE_NUMBER" nil org-qmd-default-slide-number)
                    (:qmd-transition "TRANSITION" nil org-qmd-default-transition)
-                   (:qmd-footer "FOOTER" nil org-qmd-default-footer))
+                   (:qmd-footer "FOOTER" nil org-qmd-default-footer)
+                   (:qmd-format "QMD_FORMAT" nil org-qmd-default-format))
   :menu-entry
   '(?Q "Export to Quarto Markdown"
        ((?q "To temporary buffer"
@@ -166,6 +176,21 @@ Returns a string in the format {.class #id key=value} or empty string if no attr
         (format "{%s}" (string-join (reverse result-parts) " "))
       "")))
 
+(defun org-qmd--parse-class-attr (extra-attr)
+  "Extract the list of class names from a REVEAL_EXTRA_ATTR string.
+EXTRA-ATTR looks like `class=\"foo bar\"`.  Returns a list of class
+names (strings) or nil if no class attribute is present."
+  (when (and extra-attr
+             (string-match "class=\"\\([^\"]*\\)\"" extra-attr))
+    (split-string (match-string 1 extra-attr) "[ \t]+" t)))
+
+(defun org-qmd--heading-attr-string (classes)
+  "Format CLASSES as a Quarto heading attribute string.
+Returns ` {.foo .bar}` for non-empty CLASSES, or an empty string."
+  (if classes
+      (concat " {" (mapconcat (lambda (c) (concat "." c)) classes " ") "}")
+    ""))
+
 ;;; Transcode Functions
 
 ;;;; Headline
@@ -173,55 +198,88 @@ Returns a string in the format {.class #id key=value} or empty string if no attr
 (defun org-qmd-headline (headline contents info)
   "Transcode HEADLINE element into Quarto Markdown format.
 CONTENTS is the headline contents.  INFO is a plist used as
-a communication channel."
+a communication channel.
+
+Recognises the `twoc' class on the headline's REVEAL_EXTRA_ATTR as a
+trigger for a Quarto columns layout, with one column per
+`#+begin_slideblock' child (any number; widths are 60/40 for two
+columns and equal otherwise).  Any other classes in the attribute
+(for example `smaller' or `text-heavy') are emitted on the heading
+itself as ` {.foo .bar}` so Quarto/Reveal.js styles can target them."
   (let* ((level (org-export-get-relative-level headline info))
          (title (org-export-data (org-element-property :title headline) info))
          (reveal-extra-attr (org-element-property :REVEAL_EXTRA_ATTR headline))
-         (is-twoc (and reveal-extra-attr (string= reveal-extra-attr "class=\"twoc\""))))
-    (if is-twoc
-        ;; Special handling for class="twoc" headings
-        (let* ((slideblocks (org-element-map headline 'special-block
-                              (lambda (block)
-                                (when (string= (org-element-property :type block) "slideblock")
-                                  block))
-                              info))
-               (notes-blocks (org-element-map headline 'special-block
-                               (lambda (block)
-                                 (when (string= (org-element-property :type block) "notes")
-                                   block))
-                               info))
-               (slide1-content (when (>= (length slideblocks) 1)
-                                 (org-export-data 
-                                  (org-element-contents (nth 0 slideblocks)) 
-                                  info)))
-               (slide2-content (when (>= (length slideblocks) 2)
-                                 (org-export-data 
-                                  (org-element-contents (nth 1 slideblocks)) 
-                                  info)))
-               (notes-content (when (>= (length notes-blocks) 1)
-                                (org-export-data 
-                                 (org-element-contents (nth 0 notes-blocks)) 
-                                 info))))
-          (concat
-           (make-string level ?#)
-           " " 
-           title
-           "\n\n"
-           "::: {.columns}\n\n"
-           ;; First column - 60% width
-           "::: {.column width=60%}\n"
-           (or slide1-content "")
-           ":::\n\n"
-           ;; Second column - 40% width
-           "::: {.column width=40%}\n"
-           (or slide2-content "")
-           ":::\n\n"
-           ":::\n\n"
-           ;; Notes if present
-           (when notes-content
-             (concat "::: {.notes}\n" notes-content ":::\n\n"))))
-      ;; Normal headline processing - delegate to the Markdown backend
-      (org-md-headline headline contents info))))
+         (classes (org-qmd--parse-class-attr reveal-extra-attr))
+         (is-twoc (member "twoc" classes))
+         (heading-classes (if is-twoc (remove "twoc" classes) classes))
+         (heading-attrs (org-qmd--heading-attr-string heading-classes)))
+    (cond
+     ;; twoc: render columns layout for any number of slideblocks
+     (is-twoc
+      (let* ((slideblocks (org-element-map headline 'special-block
+                            (lambda (block)
+                              (when (string= (org-element-property :type block) "slideblock")
+                                block))
+                            info))
+             (notes-blocks (org-element-map headline 'special-block
+                             (lambda (block)
+                               (when (string= (org-element-property :type block) "notes")
+                                 block))
+                             info))
+             (n (length slideblocks))
+             ;; Preserve the historical 60/40 split for two columns;
+             ;; distribute evenly for three or more.
+             (col-widths (cond ((= n 2) '(60 40))
+                               ((> n 0) (make-list n (floor (/ 100.0 n))))
+                               (t nil)))
+             (notes-content (when (>= (length notes-blocks) 1)
+                              (org-export-data
+                               (org-element-contents (nth 0 notes-blocks))
+                               info))))
+        (concat
+         (make-string level ?#)
+         " "
+         title
+         heading-attrs
+         "\n\n"
+         "::: {.columns}\n\n"
+         (mapconcat
+          (lambda (idx)
+            (let* ((slideblock (nth idx slideblocks))
+                   ;; A slideblock under a twoc headline is unwrapped into its
+                   ;; column div, so any #+attr_html / #+attr_qmd on the block
+                   ;; itself would normally be lost.  Hoist its classes/ids onto
+                   ;; the .column wrapper so e.g. `#+ATTR_HTML: :class fragment'
+                   ;; on a slideblock fragments the whole column.
+                   (extra (org-qmd-format-attributes slideblock))
+                   (extra-inner (if (string= extra "")
+                                    ""
+                                  (concat " " (substring extra 1 -1)))))
+              (concat
+               (format "::: {.column%s width=%d%%}\n"
+                       extra-inner (nth idx col-widths))
+               (or (org-export-data
+                    (org-element-contents slideblock)
+                    info)
+                   "")
+               ":::\n\n")))
+          (number-sequence 0 (1- n))
+          "")
+         ":::\n\n"
+         (when notes-content
+           (concat "::: {.notes}\n" notes-content ":::\n\n")))))
+     ;; Heading carries other classes: post-process the markdown heading
+     ;; so the class attributes appear after the title.
+     (heading-classes
+      (let ((md-output (org-md-headline headline contents info)))
+        (if md-output
+            (replace-regexp-in-string
+             "^\\(#+ [^\n]*\\)$"
+             (lambda (m) (concat m heading-attrs))
+             md-output nil nil nil)
+          md-output)))
+     ;; Default: delegate to the Markdown backend.
+     (t (org-md-headline headline contents info)))))
 
 ;;; front-matter
 (defun org-qmd-front-matter (info)
@@ -236,8 +294,9 @@ INFO is a plist used as a communication channel."
          (transition (plist-get info :qmd-transition))
          (footer (plist-get info :qmd-footer))
          (bibliography (plist-get info :qmd-bibliography))
-         (reveal-background (org-element-property 
-                             :REVEAL_DEFAULT_SLIDE_BACKGROUND 
+         (format-key (or (plist-get info :qmd-format) "revealjs"))
+         (reveal-background (org-element-property
+                             :REVEAL_DEFAULT_SLIDE_BACKGROUND
                              (plist-get info :input-file)))
          (custom-css (plist-get info :org-qmd-custom)))
     (format "---
@@ -245,7 +304,7 @@ title: \"%s\"
 author: %s
 lightbox: true
 format:
-  revealjs:
+  %s:
     toc: false
     background-image: %s
     theme: %s
@@ -259,6 +318,7 @@ bibliography: \"%s\"
 "
             (or title "Quarto Document")
             author
+            format-key
             (or reveal-background background-image)
             theme
             (if (eq slide-number t) "true" (if slide-number (format "%s" slide-number) "false"))
@@ -296,6 +356,18 @@ contextual information. Don't use smart quotes here."
 
 ;;;; Paragraph
 
+(defun org-qmd--image-only-paragraph-p (paragraph)
+  "Return non-nil when PARAGRAPH's only non-whitespace child is an inline image.
+In that case the link transcoder attaches the paragraph's #+attr_* as the
+image's inline Quarto attributes, so the paragraph transcoder must skip the
+trailing-attribute form to avoid emitting duplicates."
+  (let ((non-ws (seq-remove (lambda (c) (and (stringp c) (string-blank-p c)))
+                            (org-element-contents paragraph))))
+    (and (= (length non-ws) 1)
+         (let ((c (car non-ws)))
+           (and (eq (org-element-type c) 'link)
+                (org-export-inline-image-p c org-html-inline-image-rules))))))
+
 (defun org-qmd-paragraph (paragraph contents info)
   "Transcode PARAGRAPH element into Quarto Markdown format.
 CONTENTS is the paragraph contents.  INFO is a plist used as a
@@ -303,14 +375,17 @@ communication channel."
   (unless (plist-get info :preserve-breaks)
     (setq contents (concat (mapconcat 'identity (split-string contents) " ") "\n")))
   (let ((first-object (car (org-element-contents paragraph)))
-        (attributes (org-qmd-format-attributes paragraph)))
+        (attributes (org-qmd-format-attributes paragraph))
+        (image-only (org-qmd--image-only-paragraph-p paragraph)))
     ;; If paragraph starts with a #, protect it.
     (when (and (stringp first-object) (string-match "\\`#" first-object))
       (setq contents (replace-regexp-in-string "\\`#" "\\#" contents nil t)))
-    ;; Add Pandoc attributes if present
-    (if (string= attributes "")
-        contents
-      (concat contents attributes "\n"))))
+    ;; Add Pandoc attributes if present, except when this is an image-only
+    ;; paragraph -- org-qmd-link has already emitted them inline on the image.
+    (cond
+     ((string= attributes "") contents)
+     (image-only contents)
+     (t (concat contents attributes "\n")))))
 
 ;;;; Src Block
 
@@ -454,7 +529,7 @@ holding contextual information."
          (parent (org-export-get-parent special-block))
          (parent-type (org-element-type parent))
          (parent-props (when parent (org-element-property :REVEAL_EXTRA_ATTR parent)))
-         (is-twoc-parent (and parent-props (string= parent-props "class=\"twoc\""))))
+         (is-twoc-parent (member "twoc" (org-qmd--parse-class-attr parent-props))))
     
     ;; Skip processing if this is a slideblock or notes inside a twoc headline
     ;; These will be handled by the headline processor
@@ -620,13 +695,32 @@ INFO is a plist holding contextual information.  See
 		      ;; Use description as fallback
 		      desc))
             (parent (org-element-parent-element link))
-            (attributes (when parent (org-qmd-format-attributes parent))))
+            ;; Only inherit the paragraph's #+attr_* onto the image when the
+            ;; image is the sole content of that paragraph -- otherwise the
+            ;; attrs were meant for the paragraph, not the image.
+            (attributes (when (and parent
+                                   (eq (org-element-type parent) 'paragraph)
+                                   (org-qmd--image-only-paragraph-p parent))
+                          (org-qmd-format-attributes parent)))
+            ;; Detect images inside `#+begin_r-stack ... #+end_r-stack`.
+            ;; If the user did not attach their own #+attr_qmd / #+attr_html,
+            ;; auto-apply `.fragment .fade-in-then-out` so only one image is
+            ;; visible at a time as fragments advance. Users can opt out of
+            ;; the auto-class by attaching any attrs to the image themselves.
+            (enclosing-block (org-element-lineage link '(special-block)))
+            (in-r-stack (and enclosing-block
+                             (string= (org-element-property :type enclosing-block)
+                                      "r-stack")))
+            (has-user-attrs (and attributes (not (string= attributes ""))))
+            (img-attrs (cond
+                        ((and in-r-stack (not has-user-attrs))
+                         "{.fragment .fade-in-then-out}")
+                        (has-user-attrs attributes)
+                        (t ""))))
 	(concat (format "![%s](%s)"
                         (or caption "")
                         path)
-                (if (and attributes (not (string= attributes "")))
-                    attributes
-                  ""))))
+                img-attrs)))
      ((string= type "coderef")
       (format (org-export-get-coderef-format path desc)
 	      (org-export-resolve-coderef path info)))
@@ -667,14 +761,63 @@ will be moved in this case too."
 ;; function to export a qmd lecture
 (defun org-qmd-wim ()
       "this has nothing to do with org-lms and is completely dependent on my own workflow.
-  Export to qmd and browse"
+  Export to qmd and return the file path."
       (interactive)
       (save-window-excursion
         (widen)
         (save-excursion
           (let ((subtree (org-qmd--get-valid-subtree)))
             ;; set async to true cause why not?
-            (org-open-file (org-qmd-export-to-markdown nil t))))))
+            (org-qmd-export-to-markdown nil t)))))
+
+(defun org-qmd--open-preview-when-ready (&optional tries)
+  "Poll for `quarto-mode--preview-url' and open it in a browser.
+quarto-mode parses the Browse-at URL out of the preview subprocess
+output but never opens a browser; this poller does. Gives up after
+~30 seconds."
+  (let ((tries (or tries 0)))
+    (cond
+     ((and (boundp 'quarto-mode--preview-url)
+           quarto-mode--preview-url)
+      (browse-url (url-recreate-url quarto-mode--preview-url)))
+     ((> tries 60)
+      (message "org-qmd: quarto preview never reported a URL"))
+     (t
+      (run-with-timer 0.5 nil
+                      #'org-qmd--open-preview-when-ready (1+ tries))))))
+
+(defun org-qmd-wim-with-preview ()
+  "Export to QMD using org-qmd-wim and start quarto-preview if not already running.
+This wrapper function:
+1. Calls org-qmd-wim to export the current subtree to QMD
+2. Switches to the exported QMD file and reverts it
+3. Runs quarto-preview if not already running for this file
+4. Opens the preview URL in a browser once quarto reports it
+5. Switches back to the original org file"
+  (interactive)
+  (let ((original-buffer (current-buffer))
+        (qmd-file (org-qmd-wim)))
+
+    (if (not qmd-file)
+        (message "Error: org-qmd-wim did not return a file path")
+      ;; Switch to the QMD buffer and revert
+      (let ((qmd-buffer (find-file-noselect qmd-file)))
+        (with-current-buffer qmd-buffer
+          (revert-buffer t t t)
+          ;; Run quarto-preview if not already running
+          (unless (and (boundp 'quarto-mode--preview-process)
+                       quarto-mode--preview-process
+                       (process-live-p quarto-mode--preview-process))
+            ;; Clear any stale URL from a previous preview so the
+            ;; poller doesn't open the old port before the new server
+            ;; is listening.
+            (when (boundp 'quarto-mode--preview-url)
+              (setq quarto-mode--preview-url nil))
+            (quarto-preview)
+            (org-qmd--open-preview-when-ready)))
+
+        ;; Switch back to original buffer
+        (switch-to-buffer original-buffer)))))
 
 ;;;; Footnote section
 
